@@ -1,0 +1,327 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id              String           @id
+  name            String
+  createdAt       DateTime         @default(now())
+  users           User[]
+  datasets        Dataset[]
+  customers       Customer[]
+  modelVersions   ModelVersion[]
+  scoringRuns     ScoringRun[]
+  scores          Score[]
+  recommendations Recommendation[]
+  actions         Action[]
+  retrainingRuns  RetrainingRun[]
+  auditEvents     AuditEvent[]
+}
+
+model User {
+  id             String       @id
+  organizationId String
+  name           String
+  email          String       @unique
+  passwordHash   String?
+  emailVerified  DateTime?
+  image          String?
+  role           Role
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  accounts       Account[]
+  datasets       Dataset[]
+  ownedCustomers Customer[]
+  actions        Action[]     @relation("ActionOwner")
+  auditEvents    AuditEvent[]
+
+  @@index([organizationId])
+}
+
+model Account {
+  id                String @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model EmailVerificationToken {
+  id         String   @id @default(cuid())
+  email      String
+  tokenHash  String   @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([email])
+  @@index([expiresAt])
+}
+
+model Dataset {
+  id             String            @id
+  organizationId String
+  name           String
+  status         DatasetStatus
+  rowCount       Int
+  uploadedById   String
+  createdAt      DateTime          @default(now())
+  organization   Organization      @relation(fields: [organizationId], references: [id])
+  uploadedBy     User              @relation(fields: [uploadedById], references: [id])
+  snapshots      FeatureSnapshot[]
+  scoringRuns    ScoringRun[]
+
+  @@index([organizationId, createdAt])
+}
+
+model Customer {
+  id              String            @id
+  organizationId  String
+  externalId      String
+  name            String
+  segment         Segment
+  ownerId         String?
+  mrr             Float
+  status          CustomerStatus
+  organization    Organization      @relation(fields: [organizationId], references: [id])
+  owner           User?             @relation(fields: [ownerId], references: [id])
+  snapshots       FeatureSnapshot[]
+  scores          Score[]
+  recommendations Recommendation[]
+  actions         Action[]
+
+  @@unique([organizationId, externalId])
+  @@index([organizationId, segment])
+  @@index([ownerId])
+}
+
+model FeatureSnapshot {
+  id                 String       @id
+  organizationId     String
+  datasetId          String
+  customerId         String
+  snapshotMonth      String
+  usage30d           Int
+  usageDeltaPct      Float
+  supportTickets30d  Int
+  nps                Int?
+  tenureMonths       Int
+  paymentFailures90d Int
+  dataset            Dataset      @relation(fields: [datasetId], references: [id])
+  customer           Customer     @relation(fields: [customerId], references: [id])
+
+  @@unique([customerId, snapshotMonth])
+  @@index([organizationId, snapshotMonth])
+}
+
+model ModelVersion {
+  id               String          @id
+  organizationId   String
+  version          String
+  samplingStrategy String
+  lossStrategy     String
+  minAccuracy      Float
+  createdAt        DateTime        @default(now())
+  organization     Organization    @relation(fields: [organizationId], references: [id])
+  scoringRuns      ScoringRun[]
+  retrainingRuns   RetrainingRun[]
+
+  @@index([organizationId, createdAt])
+}
+
+model ScoringRun {
+  id             String       @id
+  organizationId String
+  datasetId      String
+  modelVersionId String
+  status         RunStatus
+  scoredAt       DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  dataset        Dataset      @relation(fields: [datasetId], references: [id])
+  modelVersion   ModelVersion @relation(fields: [modelVersionId], references: [id])
+  scores         Score[]
+
+  @@index([organizationId, scoredAt])
+}
+
+model Score {
+  id                String           @id
+  organizationId    String
+  scoringRunId      String
+  customerId        String
+  churnProbability  Float
+  riskTier          RiskTier
+  isTopRisk         Boolean
+  confidence        Float
+  organization      Organization     @relation(fields: [organizationId], references: [id])
+  scoringRun        ScoringRun       @relation(fields: [scoringRunId], references: [id])
+  customer          Customer         @relation(fields: [customerId], references: [id])
+  explanations      Explanation[]
+  recommendations   Recommendation[]
+
+  @@index([organizationId, scoringRunId, churnProbability])
+  @@index([customerId])
+}
+
+model Explanation {
+  id        String    @id
+  scoreId   String
+  feature   String
+  direction Direction
+  magnitude Float
+  summary   String
+  score     Score     @relation(fields: [scoreId], references: [id])
+
+  @@index([scoreId])
+}
+
+model Recommendation {
+  id             String               @id
+  organizationId String
+  scoreId        String
+  customerId     String
+  product        String
+  score          Float
+  rulesFired     String
+  status         RecommendationStatus
+  organization   Organization         @relation(fields: [organizationId], references: [id])
+  scoreRelation  Score                @relation(fields: [scoreId], references: [id])
+  customer       Customer             @relation(fields: [customerId], references: [id])
+
+  @@index([organizationId, score])
+  @@index([customerId])
+}
+
+model Action {
+  id             String       @id
+  organizationId String
+  customerId     String
+  ownerId        String
+  type           ActionType
+  status         ActionStatus
+  title          String
+  dueDate        DateTime?
+  outcome        String?
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  customer       Customer     @relation(fields: [customerId], references: [id])
+  owner          User         @relation("ActionOwner", fields: [ownerId], references: [id])
+
+  @@index([organizationId, status, dueDate])
+  @@index([ownerId])
+}
+
+model RetrainingRun {
+  id                    String       @id
+  organizationId         String
+  modelVersionId         String
+  trainWindowStart       String
+  trainWindowEnd         String
+  validationWindowStart  String
+  validationWindowEnd    String
+  accuracy              Float
+  precision             Float
+  recall                Float
+  prAuc                 Float
+  passedAccuracyFloor   Boolean
+  status                RunStatus
+  currentStep           String       @default("completed")
+  progress              Float        @default(100.0)
+  logs                  String       @default("")
+  createdAt             DateTime     @default(now())
+  organization          Organization @relation(fields: [organizationId], references: [id])
+  modelVersion          ModelVersion @relation(fields: [modelVersionId], references: [id])
+
+  @@index([organizationId, validationWindowEnd])
+}
+
+model AuditEvent {
+  id             String       @id
+  organizationId String
+  actorId        String?
+  eventType      String
+  entityType     String
+  entityId       String
+  metadata       String
+  createdAt      DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  actor          User?        @relation(fields: [actorId], references: [id])
+
+  @@index([organizationId, createdAt])
+  @@index([entityType, entityId])
+}
+
+enum Role {
+  admin
+  revenue_leader
+  csm
+  data_scientist
+}
+
+enum DatasetStatus {
+  uploaded
+  processed
+  failed
+}
+
+enum Segment {
+  smb
+  mid_market
+  enterprise
+}
+
+enum CustomerStatus {
+  active
+  churned
+  paused
+}
+
+enum RunStatus {
+  queued
+  completed
+  failed
+}
+
+enum RiskTier {
+  low
+  medium
+  high
+  critical
+}
+
+enum Direction {
+  increases_risk
+  reduces_risk
+}
+
+enum RecommendationStatus {
+  open
+  accepted
+  dismissed
+}
+
+enum ActionType {
+  save
+  cross_sell
+  research
+}
+
+enum ActionStatus {
+  open
+  in_progress
+  complete
+}
